@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 
+
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, minlength: 2, maxlength: 60, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -19,7 +20,18 @@ const listingSchema = new mongoose.Schema({
   genderPreference: { type: String, enum: ["boys", "girls", "any"], required: true },
   food: { type: String, enum: ["with meals", "without meals", "kitchen"], required: true },
   amenities: { type: [String], default: [] },
-  images: { type: [String], default: [] },
+  // images: { type: [String], default: [] },
+
+  images: {
+    type: [
+      {
+        url: { type: String, required: true },
+        publicId: { type: String, required: true }
+      }
+    ],
+    default: []
+  },
+
   address: { type: String, required: true, trim: true },
   location: {
     type: { type: String, enum: ["Point"], default: "Point" },
