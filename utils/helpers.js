@@ -59,11 +59,17 @@ function listingData(listing, options = {}) {
   const owner = item.owner && typeof item.owner === "object"
     ? { _id: item.owner._id, name: item.owner.name }
     : item.owner;
+  
+  const imageUrls = (item.images || [])
+    .map(image => typeof image === "string" ? image : image.url)
+    .filter(Boolean);
+
   if (options.full) {
     if (owner && options.authenticated && item.owner.phone) owner.phone = item.owner.phone;
     return {
       ...item,
       owner,
+      images: imageUrls,
       rejectionReason: options.showRejection ? item.rejectionReason : null
     };
   }
@@ -77,7 +83,7 @@ function listingData(listing, options = {}) {
     genderPreference: item.genderPreference,
     food: item.food,
     amenities: item.amenities,
-    images: item.images,
+    images: imageUrls,
     address: item.address,
     location: item.location,
     status: item.status,

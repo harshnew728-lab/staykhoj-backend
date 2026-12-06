@@ -2,6 +2,9 @@ const express = require("express");
 const { Listing, Review } = require("../models");
 const { loadUser, optionalAuth, allowRoles } = require("../middleware/auth");
 const upload = require("../middleware/upload");
+const cloudinary = require("../config/cloudinary");
+const uploadToCloudinary = require("../utils/uploadToCloudinary");
+const deleteFromCloudinary = require("../utils/deleteFromCloudinary");
 const {
   sendSuccess, fail, asyncHandler, pagination, pageMeta, validId,
   parseAmenities, normalizeArray, listingData, deleteListingChildren, rejectMongoOperators
@@ -50,27 +53,114 @@ function sortOptions(sort, near = false) {
   return null;
 }
 
-async function parseListingBody(req, isUpdate = false) {
+// async function parseListingBody(req, isUpdate = false) {
+//   const body = req.body;
+//   const fields = {};
+//   const required = ["title", "rent", "sharingType", "genderPreference", "food", "address", "lat", "lng"];
+//   for (const key of required) {
+//     if (body[key] === undefined || body[key] === "") fields[key] = `${key} is required.`;
+//   }
+//   if (body.title && (body.title.length < 3 || body.title.length > 100)) fields.title = "Title must be 3–100 characters.";
+//   if (body.description && body.description.length > 2000) fields.description = "Description must be at most 2000 characters.";
+//   if (body.rent !== undefined && (!Number.isInteger(Number(body.rent)) || Number(body.rent) <= 0)) fields.rent = "Rent must be a positive whole number.";
+//   if (body.deposit !== undefined && (!Number.isInteger(Number(body.deposit)) || Number(body.deposit) < 0)) fields.deposit = "Deposit must be zero or a positive whole number.";
+//   if (!["single", "double", "triple"].includes(body.sharingType)) fields.sharingType = "Invalid sharing type.";
+//   if (!["boys", "girls", "any"].includes(body.genderPreference)) fields.genderPreference = "Invalid gender preference.";
+//   if (!["with meals", "without meals", "kitchen"].includes(body.food)) fields.food = "Invalid food option.";
+//   const lat = Number(body.lat), lng = Number(body.lng);
+//   if (!Number.isFinite(lat) || lat < -90 || lat > 90) fields.lat = "Latitude must be between -90 and 90.";
+//   if (!Number.isFinite(lng) || lng < -180 || lng > 180) fields.lng = "Longitude must be between -180 and 180.";
+
+//   const newImages = (req.files || []).map(file => `/uploads/${file.filename}`);
+//   const keepImages = isUpdate ? normalizeArray(body.keepImages) : [];
+//   if (keepImages.length + newImages.length > 6) fields.images = "A listing can have at most 6 images.";
+//   if (Object.keys(fields).length) {
+//     const error = new Error("Please correct the listing fields.");
+//     error.name = "ValidationError";
+//     error.fields = fields;
+//     throw error;
+//   }
+
+//   return {
+//     title: body.title.trim(),
+//     description: body.description || "",
+//     rent: Number(body.rent),
+//     deposit: body.deposit === undefined || body.deposit === "" ? 0 : Number(body.deposit),
+//     sharingType: body.sharingType,
+//     genderPreference: body.genderPreference,
+//     food: body.food,
+//     amenities: parseAmenities(body.amenities),
+//     images: [...keepImages, ...newImages],
+//     address: body.address.trim(),
+//     location: { type: "Point", coordinates: [lng, lat] }
+//   };
+// }
+
+// Search endpoints are deliberately placed before /:id.
+
+
+async function parseListingBody(req, isUpdate = false, existingImages = []) {
   const body = req.body;
   const fields = {};
-  const required = ["title", "rent", "sharingType", "genderPreference", "food", "address", "lat", "lng"];
-  for (const key of required) {
-    if (body[key] === undefined || body[key] === "") fields[key] = `${key} is required.`;
-  }
-  if (body.title && (body.title.length < 3 || body.title.length > 100)) fields.title = "Title must be 3–100 characters.";
-  if (body.description && body.description.length > 2000) fields.description = "Description must be at most 2000 characters.";
-  if (body.rent !== undefined && (!Number.isInteger(Number(body.rent)) || Number(body.rent) <= 0)) fields.rent = "Rent must be a positive whole number.";
-  if (body.deposit !== undefined && (!Number.isInteger(Number(body.deposit)) || Number(body.deposit) < 0)) fields.deposit = "Deposit must be zero or a positive whole number.";
-  if (!["single", "double", "triple"].includes(body.sharingType)) fields.sharingType = "Invalid sharing type.";
-  if (!["boys", "girls", "any"].includes(body.genderPreference)) fields.genderPreference = "Invalid gender preference.";
-  if (!["with meals", "without meals", "kitchen"].includes(body.food)) fields.food = "Invalid food option.";
-  const lat = Number(body.lat), lng = Number(body.lng);
-  if (!Number.isFinite(lat) || lat < -90 || lat > 90) fields.lat = "Latitude must be between -90 and 90.";
-  if (!Number.isFinite(lng) || lng < -180 || lng > 180) fields.lng = "Longitude must be between -180 and 180.";
 
-  const newImages = (req.files || []).map(file => `/uploads/${file.filename}`);
-  const keepImages = isUpdate ? normalizeArray(body.keepImages) : [];
-  if (keepImages.length + newImages.length > 6) fields.images = "A listing can have at most 6 images.";
+  const required = [
+    "title", "rent", "sharingType", "genderPreference",
+    "food", "address", "lat", "lng"
+  ];
+
+  for (const key of required) {
+    if (body[key] === undefined || body[key] === "") {
+      fields[key] = `${key} is required.`;
+    }
+  }
+
+  if (body.title && (body.title.length < 3 || body.title.length > 100)) {
+    fields.title = "Title must be 3–100 characters.";
+  }
+
+  if (body.description && body.description.length > 2000) {
+    fields.description = "Description must be at most 2000 characters.";
+  }
+
+  if (body.rent !== undefined &&
+      (!Number.isInteger(Number(body.rent)) || Number(body.rent) <= 0)) {
+    fields.rent = "Rent must be a positive whole number.";
+  }
+
+  if (body.deposit !== undefined &&
+      (!Number.isInteger(Number(body.deposit)) || Number(body.deposit) < 0)) {
+    fields.deposit = "Deposit must be zero or a positive whole number.";
+  }
+
+  if (!["single", "double", "triple"].includes(body.sharingType)) {
+    fields.sharingType = "Invalid sharing type.";
+  }
+
+  if (!["boys", "girls", "any"].includes(body.genderPreference)) {
+    fields.genderPreference = "Invalid gender preference.";
+  }
+
+  if (!["with meals", "without meals", "kitchen"].includes(body.food)) {
+    fields.food = "Invalid food option.";
+  }
+
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    fields.lat = "Latitude must be between -90 and 90.";
+  }
+
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    fields.lng = "Longitude must be between -180 and 180.";
+  }
+
+  const keepUrls = isUpdate ? normalizeArray(body.keepImages) : [];
+
+  if (keepUrls.length + (req.files || []).length > 6) {
+    fields.images = "A listing can have at most 6 images.";
+  }
+
   if (Object.keys(fields).length) {
     const error = new Error("Please correct the listing fields.");
     error.name = "ValidationError";
@@ -78,22 +168,51 @@ async function parseListingBody(req, isUpdate = false) {
     throw error;
   }
 
+  // Keep existing images selected by the owner.
+  const keptImages = isUpdate
+    ? existingImages.filter(image => keepUrls.includes(image.url))
+    : [];
+
+  // Upload new images to Cloudinary.
+  const uploadedImages = [];
+
+  try {
+    for (const file of req.files || []) {
+      const image = await uploadToCloudinary(file);
+      uploadedImages.push(image);
+    }
+  } catch (error) {
+    // Clean up images already uploaded if another upload fails.
+    await Promise.all(
+      uploadedImages.map(image =>
+        cloudinary.uploader.destroy(image.publicId)
+      )
+    );
+
+    throw error;
+  }
+
   return {
     title: body.title.trim(),
     description: body.description || "",
     rent: Number(body.rent),
-    deposit: body.deposit === undefined || body.deposit === "" ? 0 : Number(body.deposit),
+    deposit: body.deposit === undefined || body.deposit === ""
+      ? 0
+      : Number(body.deposit),
     sharingType: body.sharingType,
     genderPreference: body.genderPreference,
     food: body.food,
     amenities: parseAmenities(body.amenities),
-    images: [...keepImages, ...newImages],
+    images: [...keptImages, ...uploadedImages],
     address: body.address.trim(),
-    location: { type: "Point", coordinates: [lng, lat] }
+    location: {
+      type: "Point",
+      coordinates: [lng, lat]
+    }
   };
 }
 
-// Search endpoints are deliberately placed before /:id.
+
 router.get("/mine", loadUser, allowRoles("owner"), asyncHandler(async (req, res) => {
   const { page, limit, skip } = pagination(req.query);
   const filter = { owner: req.user._id };
@@ -196,15 +315,34 @@ router.put("/:id", loadUser, allowRoles("owner"), upload.array("images", 6), asy
   const listing = await Listing.findById(req.params.id);
   if (!listing) return fail(res, 404, "NOT_FOUND", "Listing not found.");
   if (String(listing.owner) !== String(req.user._id)) return fail(res, 403, "FORBIDDEN", "You do not own this listing.");
-  const data = await parseListingBody(req, true);
+  const oldImages = [...listing.images];
+
+
   const keptImages = normalizeArray(req.body.keepImages);
-  if (keptImages.some(url => !listing.images.includes(url))) {
+
+  if (keptImages.some(url =>
+    !listing.images.some(image => image.url === url)
+  )) {
     return fail(res, 400, "VALIDATION_ERROR", "Only images already attached to this listing can be kept.", {
       keepImages: "One or more image URLs do not belong to this listing."
     });
   }
+
+const data = await parseListingBody(req, true, listing.images);
+
   Object.assign(listing, data, { status: "pending", rejectionReason: null });
   await listing.save();
+
+  const keptPublicIds = new Set(
+    listing.images.map(image => image.publicId)
+  );
+
+  const removedImages = oldImages.filter(
+    image => !keptPublicIds.has(image.publicId)
+  );
+
+  await deleteFromCloudinary(removedImages);
+
   await listing.populate("owner", "name phone");
   return sendSuccess(res, listingData(listing, { full: true, authenticated: true, showRejection: true }));
 }));
@@ -216,6 +354,7 @@ router.delete("/:id", loadUser, allowRoles("owner"), asyncHandler(async (req, re
   if (String(listing.owner) !== String(req.user._id)) return fail(res, 403, "FORBIDDEN", "You do not own this listing.");
   await deleteListingChildren(listing._id);
   await listing.deleteOne();
+  await deleteFromCloudinary(listing.images || []);
   return sendSuccess(res, { deleted: true });
 }));
 
